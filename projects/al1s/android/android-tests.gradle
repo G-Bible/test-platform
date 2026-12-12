@@ -1,0 +1,44 @@
+import groovy.json.JsonOutput
+import org.gradle.api.tasks.testing.Test
+
+def initFile = gradle.startParameter.initScripts.find { it.name == 'android-tests.gradle' }
+def options = gradle.startParameter.projectProperties
+def groups = (options['al1sTestGroups'] ?: 'smoke,regression').split(',') as Set
+if (!['smoke', 'regression'].containsAll(groups)) {
+    throw new GradleException('Unknown Android test group')
+}
+def sources = groups.collect { new File(initFile.parentFile, it) }
+
+gradle.beforeProject { project ->
+    if (project.path != ':app') return
+    project.pluginManager.withPlugin('com.android.application') {
+        project.android.defaultConfig.testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
+        project.android.sourceSets.getByName('test').java.setSrcDirs(sources)
+        project.dependencies.add('testImplementation', 'org.json:json:20250517')
+        project.dependencies.add('testImplementation', 'junit:junit:4.13.2')
+        // Incremental Kotlin builds can retain class files from a previously selected group.
+        def selectedClasses = sources.collectMany { source ->
+            project.fileTree(source).matching { include '**/*Test.kt' }.files.collect { file ->
+                source.toPath().relativize(file.toPath()).toString()
+                    .replace(File.separator, '.').replaceFirst(/\.kt$/, '')
+            }
+        }
+        if (!selectedClasses) throw new GradleException('No Android test classes selected')
+        project.tasks.withType(Test).configureEach { task ->
+            selectedClasses.each { className -> task.filter.includeTestsMatching(className) }
+        }
+        if (options['al1sTestReport']) {
+            def report = new File(options['al1sTestReport'])
+            project.tasks.withType(Test).configureEach { task ->
+                task.outputs.upToDateWhen { false }
+                task.afterTest { descriptor, result ->
+                    def row = [
+                        file: descriptor.className, name: descriptor.name,
+                        status: result.resultType.name(), durationMs: result.endTime - result.startTime
+                    ]
+                    report.append(JsonOutput.toJson(row) + '\n', 'UTF-8')
+                }
+            }
+        }
+    }
+}

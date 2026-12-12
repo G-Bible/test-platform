@@ -1,0 +1,9 @@
+{
+  "name": "al1s-discord-tests",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "vite": "8.2.2",
+    "vitest": "4.1.11"
+  }
+}
